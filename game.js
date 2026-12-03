@@ -1,7 +1,7 @@
 // Deep Space Intercept (深空截击) - WeChat mini game
 // Derived from nexu-io/opengame template "lane-turret" (Apache-2.0). See NOTICE.
 const W = 360, H = 640;
-const WAVES = 20, START_HP = 5, MAX_HP = 8, CARD_EVERY = 14;
+const START_HP = 5, MAX_HP = 8, CARD_EVERY = 14;
 const SECTORS = [
   { name: '外环星域', tint: 'rgba(52,116,235,0.16)', lane: '#43849a', star: '#a3c7e5', deck: 'rgba(18,64,82,0.20)' },
   { name: '陨石带', tint: 'rgba(142,86,235,0.20)', lane: '#6a5aa8', star: '#c4b0ea', deck: 'rgba(64,38,102,0.22)' },
@@ -281,16 +281,17 @@ function init() {
 function waveCount(w) {
   if (w === 10) return 22;
   if (w === 20) return 28;
-  return 5 + w + (w >= 9 ? Math.floor((w - 8) * .8) : 0);
+  if (w % 10 === 0 && w > 20) return Math.min(40, 18 + Math.round(w * .55));
+  return Math.min(40, 5 + w + (w >= 9 ? Math.floor((w - 8) * .8) : 0));
 }
-function spawnGap(w) { return Math.max(.17, .42 - w * .0125); }
-const LATE_HP = { 11: 4, 12: 5, 13: 6, 14: 8, 15: 9, 16: 11, 17: 13, 18: 14, 19: 15, 20: 15 };
+function spawnGap(w) { return Math.max(.14, .42 - w * .0125); }
+function tierOf(w) { return w < 10 ? 0 : Math.floor((w - 5) / 5); }
 function enemyHp(w) {
-  if (w >= 11) return LATE_HP[w];
-  return 1 + Math.floor((w - 1) / 3);
+  if (w < 10) return 1 + Math.floor((w - 1) / 3);
+  return 4 + (w - 10) + (tierOf(w) - 1) * 4;
 }
 function planEvent() {
-  const chance = (wave === 10 || wave === 20) ? 0 : wave >= 16 ? .75 : wave >= 11 ? .55 : wave >= 6 ? .4 : 0;
+  const chance = wave % 10 === 0 ? 0 : wave >= 26 ? .85 : wave >= 16 ? .75 : wave >= 11 ? .55 : wave >= 6 ? .4 : 0;
   eventArmed = Math.random() < chance;
   eventAt = 2.4 + Math.random() * 2.4;
 }
@@ -309,7 +310,7 @@ function triggerEvent(force) {
       const hp = Math.max(2, enemyHp(wave));
       enemies.push({
         x: laneX, y: 100 - i * 42, hp, max: hp, kind: 0, elite: false, flash: 0,
-        speed: 120 + wave * 6, baseX: laneX, phase: i * 2.3, zig: true,
+        speed: Math.min(240, 120 + wave * 6), baseX: laneX, phase: i * 2.3, zig: true,
       });
     }
     banner = { title: '敌机突袭', sub: '高速截击机多路压来', t: 2.2, life: 2.2, color: '#ffb0b0' };
@@ -317,9 +318,10 @@ function triggerEvent(force) {
     return;
   }
   const n = wave >= 16 ? 4 : wave >= 11 ? 3 : 2;
+  const mhp = Math.max(4, Math.round(enemyHp(wave) * .35));
   for (let i = 0; i < n; i++) {
     enemies.push({
-      x: 40 + Math.random() * 280, y: -30 - i * 70, hp: 4, max: 4, speed: 150 + wave * 5,
+      x: 40 + Math.random() * 280, y: -30 - i * 70, hp: mhp, max: mhp, speed: 150 + wave * 5,
       flash: 0, meteor: true, rw: 17, rh: 17,
     });
   }
@@ -356,14 +358,14 @@ function input(p, down) {
 function snapshot() {
   return {
     phase, score, elapsed: Number(elapsed.toFixed(2)), muted, assetsReady: art.filter(readyImg).length,
-    wave, health, kills, power, fireInterval: rate, spread, upgradeChoices: choices, upgrades,
-    enemies: enemies.length, cards: cards.length, waves: WAVES, bestScore, rankOpen: lbOpen, rankMode: lbMode,
+    wave, tier: tierOf(wave), health, kills, power, fireInterval: rate, spread, upgradeChoices: choices, upgrades,
+    enemies: enemies.length, cards: cards.length, bestScore, rankOpen: lbOpen, rankMode: lbMode,
     runs: runs.length, sector: sectorOf(wave), boss: enemies.filter(e => e.boss).length,
     targets: enemies.slice(0, 10).map(e => ({ x: Math.round(e.x), y: Math.round(e.y), hp: e.hp, boss: e.boss || 0, elite: e.elite ? 1 : 0, meteor: e.meteor ? 1 : 0 })),
     cardList: cards.map(a => ({ x: Math.round(a.x), y: Math.round(a.y) })),
   };
 }
-function hud() { return '波次 ' + wave + '/' + WAVES + '   ♥' + health + '   击杀 ' + kills; }
+function hud() { return '波次 ' + wave + '   ♥' + health + '   击杀 ' + kills; }
 
 function update(dt) {
   for (const ex of explosions) ex.t += dt;
@@ -371,10 +373,10 @@ function update(dt) {
   if (choices) return;
   waveTime += dt;
   fire -= dt;
-  if ((wave === 10 || wave === 20) && !bossSpawned && waveTime >= 1.2) {
+  if (wave % 10 === 0 && !bossSpawned && waveTime >= 1.2) {
     bossSpawned = true;
-    const big = wave === 20;
-    const hp = big ? 760 : 180;
+    const big = wave % 20 === 0;
+    const hp = Math.round((big ? 760 : 180) * Math.max(1, 1 + (wave - 20) * .07));
     enemies.push({
       x: 180, y: big ? 185 : 175, hp, max: hp, kind: 2, elite: false, boss: big ? 2 : 1, flash: 0,
       speed: big ? 12 : 16, rw: big ? 62 : 52, rh: big ? 36 : 30,
@@ -392,6 +394,7 @@ function update(dt) {
     let speed = 46 + wave * 5 + (wave > 10 ? (wave - 10) * 3 : 0) + (elite ? 8 : 0);
     if (kind === 0) speed += 12;
     if (kind === 2) { hp += 1; speed -= 10; }
+    speed = Math.min(220, speed);
     const baseX = 60 + lane * 120;
     enemies.push({
       x: baseX, y: 100, hp, max: hp, kind, elite, flash: 0, speed,
@@ -456,18 +459,14 @@ function update(dt) {
   cards = cards.filter(a => !a.dead);
   if (waveTime >= 6 && spawned >= count && !enemies.length) {
     score += 25 * wave;
-    if (wave === WAVES) {
-      score += 500;
-      end(true, '二十波守住了防线');
-      return;
-    }
-    const prevSector = sectorOf(wave);
+    const prevSector = sectorOf(wave), prevTier = tierOf(wave);
     wave++;
     waveTime = 0;
     spawned = 0;
     bossSpawned = false;
     planEvent();
     if (sectorOf(wave) !== prevSector) announceSector(sectorOf(wave));
+    else if (tierOf(wave) !== prevTier) banner = { title: '敌机强化', sub: '危险等级 ' + tierOf(wave), t: 2.2, life: 2.2, color: '#ffcf9b' };
     else pop('新一波 ' + wave);
   }
 }
@@ -555,7 +554,7 @@ function draw() {
   sprite(12, 8, 7, 344, 55);
   panel(24, 64, 312, 29, '#17283d');
   text('深空截击', 22, 39, 16, '#ffffff', 'left');
-  text(S.name, 180, 39, 11, '#9fb8cf');
+  text(S.name + (tierOf(wave) ? ' · 强化' + tierOf(wave) : ''), 180, 39, 11, '#9fb8cf');
   text(muted ? '静音' : '声音', 325, 39, 12);
   text(hud(), 180, 84, 16);
   let bossEnemy = null;
@@ -584,7 +583,7 @@ function draw() {
     text('最高 ' + bestScore, 62, 610, 10, '#8fb4d9');
     panel(118, 565, 228, 58);
     text('触摸即可开始', 232, 594, 14, '#8fe6bd');
-    text('拖动炮台瞄准 · 接住升级卡', 232, 612, 9, '#8fb4d9');
+    text('无尽波次 · 每5波敌机强化 · 拖动炮台瞄准', 232, 612, 9, '#8fb4d9');
     if (elapsed < 3) {
       const x = 180 + Math.sin(clock * 3.2) * 40;
       panel(36, 461, 288, 37, '#112236');
@@ -671,7 +670,7 @@ root.__omGame = {
 if (wx.__dev) {
   root.__omGame.devJump = n => {
     if (phase !== 'playing') { phase = 'playing'; elapsed = 0; init(); }
-    wave = Math.max(1, Math.min(WAVES, n | 0));
+    wave = Math.max(1, n | 0);
     waveTime = 1.15; spawned = 0; bossSpawned = false;
     enemies = []; bullets = []; cards = []; choices = false; labels = []; banner = null;
     health = Math.max(health, 6); power = 5; rate = .09; spread = 3;
