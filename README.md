@@ -30,9 +30,11 @@ NOTICE                  上游来源与修改说明
 ## 浏览器预览
 
 ```bash
-python3 -m http.server 8793
+node preview/serve.js
 # 打开 http://127.0.0.1:8793/preview/
 ```
+
+预览服务对资源返回 `Cache-Control: no-store`，避免改完代码后浏览器仍使用旧 `game.js`。
 
 预览壳把触摸、存储、音频映射到浏览器 API；没有开放数据域，因此排行榜显示本机前 5 名。
 
