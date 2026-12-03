@@ -47,7 +47,7 @@ function readyImg(im) { return !!im && (im.__ok === true || (im.width > 0 && im.
 
 const reduced = false;
 let phase = 'ready', elapsed = 0, clock = 0, score = 0, last = 0, shake = 0, audio = null, activePointer = null, px = 180;
-let flash = 0, hidden = false, newBest = false, banner = null, bossSpawned = false;
+let flash = 0, hidden = false, newBest = false, banner = null, bossSpawned = false, eventArmed = false, eventAt = 1e9;
 let particles = [], labels = [], result = '', lbOpen = false, lbMode = 'local', shared = null, odcRef = null;
 
 function sprite(i, x, y, w, h, alpha = 1) {
@@ -276,6 +276,7 @@ function init() {
   explosions = []; turret = 180; enemies = []; bullets = []; cards = []; choices = false;
   wave = 1; waveTime = 0; spawned = 0; fire = 0; health = START_HP; power = 1; rate = .23; spread = 1;
   kills = 0; upgrades = 0; banner = null; bossSpawned = false;
+  planEvent();
 }
 function waveCount(w) {
   if (w === 10) return 22;
@@ -287,6 +288,43 @@ const LATE_HP = { 11: 4, 12: 5, 13: 6, 14: 8, 15: 9, 16: 11, 17: 13, 18: 14, 19:
 function enemyHp(w) {
   if (w >= 11) return LATE_HP[w];
   return 1 + Math.floor((w - 1) / 3);
+}
+function planEvent() {
+  const chance = (wave === 10 || wave === 20) ? 0 : wave >= 16 ? .75 : wave >= 11 ? .55 : wave >= 6 ? .4 : 0;
+  eventArmed = Math.random() < chance;
+  eventAt = 2.4 + Math.random() * 2.4;
+}
+function triggerEvent(force) {
+  const r = force === 1 ? .3 : force === 2 ? .8 : force === 3 ? .1 : Math.random();
+  if (r < .2) {
+    cards.push({ x: 60 + Math.random() * 240, y: 130 });
+    banner = { title: '补给空投', sub: '接住掉落的升级卡', t: 2.2, life: 2.2, color: '#8fe6bd' };
+    tone(880);
+    return;
+  }
+  if (r < .6) {
+    const n = wave >= 16 ? 7 : wave >= 11 ? 6 : wave >= 8 ? 5 : 4;
+    for (let i = 0; i < n; i++) {
+      const lane = (Math.random() * 3) | 0, laneX = 60 + lane * 120;
+      const hp = Math.max(2, enemyHp(wave));
+      enemies.push({
+        x: laneX, y: 100 - i * 42, hp, max: hp, kind: 0, elite: false, flash: 0,
+        speed: 120 + wave * 6, baseX: laneX, phase: i * 2.3, zig: true,
+      });
+    }
+    banner = { title: '敌机突袭', sub: '高速截击机多路压来', t: 2.2, life: 2.2, color: '#ffb0b0' };
+    tone(180);
+    return;
+  }
+  const n = wave >= 16 ? 4 : wave >= 11 ? 3 : 2;
+  for (let i = 0; i < n; i++) {
+    enemies.push({
+      x: 40 + Math.random() * 280, y: -30 - i * 70, hp: 4, max: 4, speed: 150 + wave * 5,
+      flash: 0, meteor: true, rw: 17, rh: 17,
+    });
+  }
+  banner = { title: '陨石来袭', sub: '击碎陨石，漏过会损失 1 点防线', t: 2.2, life: 2.2, color: '#ffcf9b' };
+  tone(90);
 }
 
 function input(p, down) {
@@ -321,7 +359,7 @@ function snapshot() {
     wave, health, kills, power, fireInterval: rate, spread, upgradeChoices: choices, upgrades,
     enemies: enemies.length, cards: cards.length, waves: WAVES, bestScore, rankOpen: lbOpen, rankMode: lbMode,
     runs: runs.length, sector: sectorOf(wave), boss: enemies.filter(e => e.boss).length,
-    targets: enemies.slice(0, 10).map(e => ({ x: Math.round(e.x), y: Math.round(e.y), hp: e.hp, boss: e.boss || 0, elite: e.elite ? 1 : 0 })),
+    targets: enemies.slice(0, 10).map(e => ({ x: Math.round(e.x), y: Math.round(e.y), hp: e.hp, boss: e.boss || 0, elite: e.elite ? 1 : 0, meteor: e.meteor ? 1 : 0 })),
     cardList: cards.map(a => ({ x: Math.round(a.x), y: Math.round(a.y) })),
   };
 }
@@ -361,6 +399,10 @@ function update(dt) {
     });
     spawned++;
   }
+  if (eventArmed && waveTime >= eventAt) {
+    eventArmed = false;
+    triggerEvent();
+  }
   if (fire <= 0) {
     fire = rate;
     for (let i = 0; i < spread; i++) bullets.push({ x: turret, y: 552, vx: (i - (spread - 1) / 2) * 70 });
@@ -382,9 +424,9 @@ function update(dt) {
     }
     if (e.hp <= 0) {
       kills++;
-      score += e.boss ? (e.boss === 2 ? 1000 : 300) : e.elite ? 30 : 10;
+      score += e.boss ? (e.boss === 2 ? 1000 : 300) : e.meteor ? 20 : e.elite ? 30 : 10;
       explosions.push({ x: e.x, y: e.y, t: 0 });
-      impact(e.x, e.y, e.boss ? '#ffd76e' : '#ffe295', e.boss ? 60 : 22);
+      impact(e.x, e.y, e.boss ? '#ffd76e' : e.meteor ? '#ff9d6a' : '#ffe295', e.boss ? 60 : 22);
       if (e.boss) {
         shake = Math.max(shake, 14);
         cards.push({ x: e.x - 26, y: e.y });
@@ -424,6 +466,7 @@ function update(dt) {
     waveTime = 0;
     spawned = 0;
     bossSpawned = false;
+    planEvent();
     if (sectorOf(wave) !== prevSector) announceSector(sectorOf(wave));
     else pop('新一波 ' + wave);
   }
@@ -461,6 +504,22 @@ function draw() {
   rect(0, 559, W, 81, S.deck);
   rect(0, 558, 360, 3, S.lane);
   for (const e of enemies) {
+    if (!e.meteor && e.y < 96) continue;
+    if (e.meteor) {
+      rect(e.x - 2, e.y - 30, 4, 22, 'rgba(255,140,90,0.28)');
+      const g = c.createRadialGradient(e.x, e.y, 3, e.x, e.y, 24);
+      g.addColorStop(0, 'rgba(255,244,201,0.95)');
+      g.addColorStop(.45, 'rgba(255,150,70,0.7)');
+      g.addColorStop(1, 'rgba(255,86,64,0)');
+      c.fillStyle = g;
+      c.beginPath(); c.arc(e.x, e.y, 24, 0, Math.PI * 2); c.fill();
+      circle(e.x, e.y, 9, '#b64a2a');
+      circle(e.x - 2, e.y - 3, 4, '#ffe1a6');
+      if (e.flash > 0) circle(e.x, e.y, 13, '#ffffffe0');
+      rect(e.x - 12, e.y - 20, 24, 3, '#26334d');
+      rect(e.x - 12, e.y - 20, 24 * e.hp / e.max, 3, '#ff9d6a');
+      continue;
+    }
     const idx = 4 + (e.kind || 0), base = e.kind === 2 ? 53 : e.kind === 1 ? 49 : 41;
     const scale = e.boss ? (e.boss === 2 ? 2.8 : 2.1) : e.elite ? 1.25 : 1;
     const w = base * scale, h = 43 * scale;
@@ -616,8 +675,10 @@ if (wx.__dev) {
     waveTime = 1.15; spawned = 0; bossSpawned = false;
     enemies = []; bullets = []; cards = []; choices = false; labels = []; banner = null;
     health = Math.max(health, 6); power = 5; rate = .09; spread = 3;
+    planEvent();
     announceSector(sectorOf(wave));
   };
   root.__omGame.devCard = () => { cards.push({ x: turret, y: 514 }); };
+  root.__omGame.devEvent = n => { if (phase === 'playing') triggerEvent(n); };
 }
 requestAnimationFrame(frame);
