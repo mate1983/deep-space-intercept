@@ -1,7 +1,7 @@
 // Deep Space Intercept (深空截击) - WeChat mini game
 // Derived from nexu-io/opengame template "lane-turret" (Apache-2.0). See NOTICE.
 const W = 360, H = 640;
-const WAVES = 20, START_HP = 5, MAX_HP = 8, CARD_EVERY = 12;
+const WAVES = 20, START_HP = 5, MAX_HP = 8, CARD_EVERY = 14;
 const SECTORS = [
   { name: '外环星域', tint: 'rgba(52,116,235,0.16)', lane: '#43849a', star: '#a3c7e5', deck: 'rgba(18,64,82,0.20)' },
   { name: '陨石带', tint: 'rgba(142,86,235,0.20)', lane: '#6a5aa8', star: '#c4b0ea', deck: 'rgba(64,38,102,0.22)' },
@@ -277,9 +277,17 @@ function init() {
   wave = 1; waveTime = 0; spawned = 0; fire = 0; health = START_HP; power = 1; rate = .23; spread = 1;
   kills = 0; upgrades = 0; banner = null; bossSpawned = false;
 }
-function waveCount(w) { return (w === 10 || w === 20) ? 8 + Math.floor(w * .6) : 5 + w; }
-function spawnGap(w) { return Math.max(.26, .42 - w * .008); }
-function enemyHp(w) { return 1 + Math.floor((w - 1) / 3); }
+function waveCount(w) {
+  if (w === 10) return 22;
+  if (w === 20) return 28;
+  return 5 + w + (w >= 9 ? Math.floor((w - 8) * .8) : 0);
+}
+function spawnGap(w) { return Math.max(.17, .42 - w * .0125); }
+const LATE_HP = { 11: 4, 12: 5, 13: 6, 14: 8, 15: 9, 16: 11, 17: 13, 18: 14, 19: 15, 20: 15 };
+function enemyHp(w) {
+  if (w >= 11) return LATE_HP[w];
+  return 1 + Math.floor((w - 1) / 3);
+}
 
 function input(p, down) {
   if (choices) {
@@ -313,7 +321,7 @@ function snapshot() {
     wave, health, kills, power, fireInterval: rate, spread, upgradeChoices: choices, upgrades,
     enemies: enemies.length, cards: cards.length, waves: WAVES, bestScore, rankOpen: lbOpen, rankMode: lbMode,
     runs: runs.length, sector: sectorOf(wave), boss: enemies.filter(e => e.boss).length,
-    targets: enemies.slice(0, 10).map(e => ({ x: Math.round(e.x), y: Math.round(e.y), hp: e.hp, boss: e.boss || 0 })),
+    targets: enemies.slice(0, 10).map(e => ({ x: Math.round(e.x), y: Math.round(e.y), hp: e.hp, boss: e.boss || 0, elite: e.elite ? 1 : 0 })),
     cardList: cards.map(a => ({ x: Math.round(a.x), y: Math.round(a.y) })),
   };
 }
@@ -328,25 +336,29 @@ function update(dt) {
   if ((wave === 10 || wave === 20) && !bossSpawned && waveTime >= 1.2) {
     bossSpawned = true;
     const big = wave === 20;
-    const hp = big ? 320 : 90;
+    const hp = big ? 760 : 180;
     enemies.push({
       x: 180, y: big ? 185 : 175, hp, max: hp, kind: 2, elite: false, boss: big ? 2 : 1, flash: 0,
-      speed: big ? 10 : 14, rw: big ? 62 : 52, rh: big ? 36 : 30,
+      speed: big ? 12 : 16, rw: big ? 62 : 52, rh: big ? 36 : 30,
     });
     banner = { title: '警 告', sub: big ? '母舰核心逼近' : '敌方旗舰来袭', t: 2.4, life: 2.4, color: '#ff9d9d' };
     tone(120);
   }
   const count = waveCount(wave), gap = spawnGap(wave);
   while (spawned < count && waveTime >= spawned * gap) {
-    const lane = (spawned + wave) % 3;
     const kind = spawned % 3;
-    const every = wave >= 16 ? 4 : wave >= 11 ? 5 : 6;
+    const every = wave >= 17 ? 3 : wave >= 12 ? 4 : wave >= 7 ? 5 : 6;
     const elite = wave >= 3 && spawned % every === every - 1;
+    const lane = (elite ? Math.floor(spawned / every) + wave : spawned + wave) % 3;
     let hp = enemyHp(wave) + (elite ? 2 : 0);
-    let speed = 46 + wave * 5 + (elite ? 8 : 0);
+    let speed = 46 + wave * 5 + (wave > 10 ? (wave - 10) * 3 : 0) + (elite ? 8 : 0);
     if (kind === 0) speed += 12;
     if (kind === 2) { hp += 1; speed -= 10; }
-    enemies.push({ x: 60 + lane * 120, y: 100, hp, max: hp, kind, elite, flash: 0, speed });
+    const baseX = 60 + lane * 120;
+    enemies.push({
+      x: baseX, y: 100, hp, max: hp, kind, elite, flash: 0, speed,
+      baseX, phase: spawned * 1.7, zig: wave >= 12 && kind === 0,
+    });
     spawned++;
   }
   if (fire <= 0) {
@@ -358,6 +370,7 @@ function update(dt) {
   for (const e of enemies) {
     e.flash = Math.max(0, (e.flash || 0) - dt);
     e.y += e.speed * dt;
+    if (e.zig) e.x = e.baseX + Math.sin(elapsed * 1.8 + e.phase) * 12;
     for (const b of bullets) {
       if (b.y > -30 && Math.abs(b.x - e.x) < (e.rw || 21) && Math.abs(b.y - e.y) < (e.rh || 22)) {
         e.hp -= power;
