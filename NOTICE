@@ -1,0 +1,24 @@
+Deep Space Intercept (深空截击)
+Copyright 2026 mate1983
+
+This project is a modified WeChat mini-game port of the open-source
+template "lane-turret" from nexu-io/opengame
+(https://github.com/nexu-io/opengame), which is licensed under the
+Apache License, Version 2.0 (see LICENSE).
+
+Original game design and code: nexu-io/opengame contributors.
+Artwork: generated with the template's built-in image generation
+pipeline; per the upstream asset manifest the artwork is original and
+was prompted to avoid existing game characters and logos.
+
+Modifications for this project:
+- Ported from browser canvas to the WeChat mini-game runtime (wx APIs).
+- Renamed to Deep Space Intercept / 深空截击.
+- 20-wave campaign across 4 sectors, elites and two bosses.
+- Difficulty rebalance, new HUD, sector theming and boss health bar.
+- Local top-5 leaderboard and WeChat friend leaderboard via the open
+  data context.
+- Web preview shim under preview/ for local testing.
+
+Asset files under assets/ were converted from the upstream template's
+WebP sprites to PNG for WeChat mini-game compatibility.

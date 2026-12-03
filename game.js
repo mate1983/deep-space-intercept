@@ -1,0 +1,610 @@
+// Deep Space Intercept (深空截击) - WeChat mini game
+// Derived from nexu-io/opengame template "lane-turret" (Apache-2.0). See NOTICE.
+const W = 360, H = 640;
+const WAVES = 20, START_HP = 5, MAX_HP = 8, CARD_EVERY = 12;
+const SECTORS = [
+  { name: '外环星域', tint: 'rgba(52,116,235,0.16)', lane: '#43849a', star: '#a3c7e5', deck: 'rgba(18,64,82,0.20)' },
+  { name: '陨石带', tint: 'rgba(142,86,235,0.20)', lane: '#6a5aa8', star: '#c4b0ea', deck: 'rgba(64,38,102,0.22)' },
+  { name: '敌舰群', tint: 'rgba(235,72,72,0.18)', lane: '#a85555', star: '#e5b0b0', deck: 'rgba(102,36,44,0.22)' },
+  { name: '母舰核心', tint: 'rgba(235,168,56,0.16)', lane: '#a88955', star: '#e8d6a3', deck: 'rgba(102,74,28,0.22)' },
+];
+function sectorOf(w) { return Math.max(0, Math.min(3, Math.floor((w - 1) / 5))); }
+
+const info = (wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync());
+const DPR = Math.min(2, info.pixelRatio || 1);
+const SW = info.windowWidth, SH = info.windowHeight;
+const canvas = wx.createCanvas();
+canvas.width = Math.round(SW * DPR);
+canvas.height = Math.round(SH * DPR);
+const c = canvas.getContext('2d');
+const view = { scale: 1, ox: 0, oy: 0 };
+function fit() {
+  const sw = canvas.width, sh = canvas.height;
+  view.scale = Math.min(sw / W, sh / H);
+  view.ox = (sw - W * view.scale) / 2;
+  view.oy = (sh - H * view.scale) / 2;
+}
+fit();
+
+const store = {
+  get(k, d) { try { const v = wx.getStorageSync(k); return (v === '' || v === undefined || v === null) ? d : v; } catch (e) { return d; } },
+  set(k, v) { try { wx.setStorageSync(k, v); } catch (e) { } },
+};
+let muted = store.get('muted', false) === true;
+let bestScore = Number(store.get('bestScore', 0)) || 0;
+let runs = store.get('runs', []);
+if (!Array.isArray(runs)) runs = [];
+
+const ART_BASE = (wx.__assetBase || '') + 'assets/';
+const art = Array.from({ length: 16 }, (_, i) => {
+  const im = wx.createImage();
+  im.__ok = false;
+  im.onload = () => { im.__ok = true; };
+  im.src = ART_BASE + ('0' + i).slice(-2) + '.png';
+  return im;
+});
+function readyImg(im) { return !!im && (im.__ok === true || (im.width > 0 && im.height > 0) || (im.complete && im.naturalWidth > 0)); }
+
+const reduced = false;
+let phase = 'ready', elapsed = 0, clock = 0, score = 0, last = 0, shake = 0, audio = null, activePointer = null, px = 180;
+let flash = 0, hidden = false, newBest = false, banner = null, bossSpawned = false;
+let particles = [], labels = [], result = '', lbOpen = false, lbMode = 'local', shared = null, odcRef = null;
+
+function sprite(i, x, y, w, h, alpha = 1) {
+  const im = art[i];
+  if (!readyImg(im)) return false;
+  c.save(); c.globalAlpha = alpha; c.imageSmoothingEnabled = false; c.drawImage(im, x, y, w, h); c.restore();
+  return true;
+}
+function tile(i, x, y, w, h, size = 96, offset = 0) {
+  const im = art[i];
+  if (!readyImg(im)) return false;
+  c.save(); c.beginPath(); c.rect(x, y, w, h); c.clip();
+  for (let yy = y - size + offset % size; yy < y + h; yy += size)
+    for (let xx = x; xx < x + w; xx += size)
+      c.drawImage(im, xx, yy, size, size);
+  c.restore(); return true;
+}
+function rr(x, y, w, h, r) {
+  c.beginPath();
+  c.moveTo(x + r, y);
+  c.lineTo(x + w - r, y); c.arcTo(x + w, y, x + w, y + r, r);
+  c.lineTo(x + w, y + h - r); c.arcTo(x + w, y + h, x + w - r, y + h, r);
+  c.lineTo(x + r, y + h); c.arcTo(x, y + h, x, y + h - r, r);
+  c.lineTo(x, y + r); c.arcTo(x, y, x + r, y, r);
+  c.closePath();
+}
+function panel(x, y, w, h, color = '#17243e') { c.fillStyle = color; rr(x, y, w, h, 12); c.fill(); }
+function rect(x, y, w, h, color) { c.fillStyle = color; c.fillRect(x, y, w, h); }
+function circle(x, y, r, color) { c.fillStyle = color; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill(); }
+function text(s, x, y, size = 18, color = '#f8f5e7', align = 'center') {
+  c.save(); c.fillStyle = color; c.font = `800 ${size}px sans-serif`; c.textAlign = align; c.lineJoin = 'round';
+  c.strokeStyle = '#132131'; c.lineWidth = Math.max(2, size * .14); c.strokeText(s, x, y); c.fillText(s, x, y); c.restore();
+}
+function impact(x, y, color = '#fff4b0', amount = 24) { burst(x, y, color, amount); flash = .11; shake = Math.max(shake, 4); }
+function burst(x, y, color = '#ffe296', n = 14) {
+  for (let i = 0; i < n; i++) particles.push({ x, y, vx: (Math.random() - .5) * 170, vy: (Math.random() - .7) * 160, t: .65, color });
+  if (particles.length > 220) particles.splice(0, particles.length - 220);
+}
+function pop(t, x = 180, y = 330, color = '#fff0a8') {
+  let bump = 0;
+  for (const l of labels) if (l.t > .6 && Math.abs(l.x - x) < 160) bump += 32;
+  labels.push({ text: t, x, y: y + Math.min(bump, 96), color, t: 1 });
+  tone();
+}
+function hit() { shake = 10; flash = .16; tone(130); }
+function end(win, t) {
+  phase = win ? 'won' : 'lost';
+  result = t;
+  activePointer = null;
+  labels = [];
+  tone(win ? 780 : 140);
+  recordRun();
+}
+function announceSector(i) {
+  banner = { title: '第' + ['一', '二', '三', '四'][i] + '星区', sub: SECTORS[i].name, t: 2.6, life: 2.6 };
+}
+function start() { if (phase === 'ready') { phase = 'playing'; announceSector(0); } }
+function restart() {
+  phase = 'ready'; elapsed = 0; score = 0; particles = []; labels = []; shake = 0; flash = 0; result = '';
+  activePointer = null; px = 180; lbOpen = false; newBest = false; init();
+}
+
+function wake() {
+  if (!audio) {
+    try { if (wx.createWebAudioContext) audio = wx.createWebAudioContext(); } catch (e) { audio = null; }
+  }
+  if (audio && audio.state === 'suspended' && audio.resume) { try { audio.resume(); } catch (e) { } }
+}
+function tone(f = 520) {
+  if (muted || !audio || (audio.state && audio.state !== 'running')) return;
+  try {
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(f, audio.currentTime);
+    o.frequency.exponentialRampToValueAtTime(f * .5, audio.currentTime + .16);
+    g.gain.setValueAtTime(.045, audio.currentTime);
+    g.gain.exponentialRampToValueAtTime(.001, audio.currentTime + .18);
+    o.connect(g); g.connect(audio.destination); o.start(); o.stop(audio.currentTime + .2);
+  } catch (e) { }
+}
+
+function submitScore() {
+  if (!wx.setUserCloudStorage) return;
+  try {
+    wx.setUserCloudStorage({
+      KVDataList: [{ key: 'score', value: JSON.stringify({ wxgame: { score: score, update_time: Math.floor(Date.now() / 1000) } }) }],
+      fail() { },
+    });
+  } catch (e) { }
+}
+function recordRun() {
+  const prevBest = bestScore;
+  newBest = score > prevBest;
+  if (newBest) {
+    bestScore = score;
+    store.set('bestScore', bestScore);
+    submitScore();
+  }
+  runs.push({ score, wave, win: phase === 'won', ts: Date.now() });
+  runs.sort((a, b) => b.score - a.score);
+  runs = runs.slice(0, 5);
+  store.set('runs', runs);
+}
+
+const RANK_BTN = { x: 14, y: 565, w: 96, h: 58 };
+const END_RANK_BTN = { x: 100, y: 432, w: 160, h: 40 };
+function inRect(p, r) { return p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h; }
+
+function getSharedCanvas() {
+  if (shared) return shared;
+  try {
+    if (wx.getOpenDataContext) {
+      odcRef = wx.getOpenDataContext();
+      if (odcRef && odcRef.getSharedCanvas) shared = odcRef.getSharedCanvas();
+    }
+  } catch (e) { shared = null; odcRef = null; }
+  return shared;
+}
+function openRank() {
+  if (phase === 'playing' || lbOpen) return;
+  lbOpen = true;
+  tone(660);
+  const sc = getSharedCanvas();
+  if (sc && odcRef) {
+    lbMode = 'friend';
+    try { odcRef.postMessage({ type: 'show' }); } catch (e) { lbMode = 'local'; }
+  } else {
+    lbMode = 'local';
+  }
+}
+function closeRank() {
+  if (!lbOpen) return;
+  lbOpen = false;
+  if (odcRef) { try { odcRef.postMessage({ type: 'hide' }); } catch (e) { } }
+}
+
+function drawLocalRank() {
+  rect(0, 0, W, H, '#06101fe8');
+  panel(24, 84, 312, 492, '#101d33');
+  text('排行榜', 180, 124, 23, '#9fe7ff');
+  text('本机最佳战绩', 180, 150, 12, '#8fb4d9');
+  if (!runs.length) {
+    text('还没有战绩', 180, 300, 18);
+    text('先来守一波防线', 180, 332, 13, '#9fb8cf');
+  }
+  runs.slice(0, 5).forEach((r, i) => {
+    const y = 172 + i * 62;
+    panel(40, y, 280, 52, i === 0 ? '#1d3d52' : '#16283f');
+    text('#' + (i + 1), 64, y + 33, 18, i === 0 ? '#ffd76e' : '#9fb8cf');
+    text(String(r.score), 140, y + 30, 19, '#fff0a8', 'left');
+    text('第 ' + r.wave + ' 波' + (r.win ? ' · 通关' : ''), 140, y + 46, 11, '#8fb4d9', 'left');
+    text(r.ts ? new Date(r.ts).toLocaleDateString() : '', 300, y + 33, 10, '#6f8ca6', 'right');
+  });
+  text('好友排行需在微信内打开', 180, 514, 12, '#8fb4d9');
+  text('轻触任意处关闭', 180, 552, 13, '#9fe7ff');
+}
+
+function drawFriendRank() {
+  const sc = getSharedCanvas();
+  if (sc && sc.width > 0) {
+    c.drawImage(sc, 0, 0, sc.width, sc.height, 0, 0, W, H);
+  } else {
+    rect(0, 0, W, H, '#06101fe8');
+    panel(40, 260, 280, 110, '#101d33');
+    text('好友排行加载中…', 180, 318, 16, '#9fe7ff');
+    text('轻触任意处关闭', 180, 410, 12, '#8fb4d9');
+  }
+}
+
+const touch = {
+  pos(t) { return { x: (t.clientX * DPR - view.ox) / view.scale, y: (t.clientY * DPR - view.oy) / view.scale }; },
+};
+wx.onTouchStart(e => {
+  const t = e.changedTouches && e.changedTouches[0];
+  if (!t) return;
+  wake();
+  const p = touch.pos(t);
+  if (lbOpen) { closeRank(); return; }
+  if (phase === 'ready' && inRect(p, RANK_BTN)) { openRank(); return; }
+  if ((phase === 'won' || phase === 'lost') && inRect(p, END_RANK_BTN)) { openRank(); return; }
+  if (p.x > 302 && p.y < 58) { muted = !muted; store.set('muted', muted); return; }
+  if (phase === 'won' || phase === 'lost') {
+    if (p.y > 370 && p.y < 426) { restart(); start(); }
+    return;
+  }
+  if (activePointer !== null) return;
+  activePointer = t.identifier;
+  px = p.x; py = p.y;
+  start();
+  input(p, true);
+});
+function moveTouch(e) {
+  if (activePointer === null) return;
+  const list = e.touches || [];
+  let t = null;
+  for (let i = 0; i < list.length; i++) if (list[i].identifier === activePointer) { t = list[i]; break; }
+  if (!t) return;
+  const p = touch.pos(t);
+  px = p.x; py = p.y;
+  if (phase === 'playing') input(p, false);
+}
+function endTouch(e) {
+  if (activePointer === null) return;
+  const list = e.changedTouches || [];
+  for (let i = 0; i < list.length; i++) if (list[i].identifier === activePointer) { activePointer = null; return; }
+}
+wx.onTouchMove(moveTouch);
+wx.onTouchEnd(endTouch);
+if (wx.onTouchCancel) wx.onTouchCancel(endTouch);
+wx.onShow(() => { hidden = false; last = 0; });
+wx.onHide(() => { hidden = true; });
+if (wx.onWindowResize) {
+  wx.onWindowResize(() => {
+    try {
+      const wi = wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync();
+      canvas.width = Math.round(wi.windowWidth * DPR);
+      canvas.height = Math.round(wi.windowHeight * DPR);
+      fit();
+    } catch (e) { }
+  });
+}
+
+let explosions = [], turret, enemies, bullets, cards, choices, wave, waveTime, spawned, fire, health, power, rate, spread, kills, upgrades;
+
+function init() {
+  explosions = []; turret = 180; enemies = []; bullets = []; cards = []; choices = false;
+  wave = 1; waveTime = 0; spawned = 0; fire = 0; health = START_HP; power = 1; rate = .23; spread = 1;
+  kills = 0; upgrades = 0; banner = null; bossSpawned = false;
+}
+function waveCount(w) { return (w === 10 || w === 20) ? 8 + Math.floor(w * .6) : 5 + w; }
+function spawnGap(w) { return Math.max(.26, .42 - w * .008); }
+function enemyHp(w) { return 1 + Math.floor((w - 1) / 3); }
+
+function input(p, down) {
+  if (choices) {
+    if (down && p.y >= 270 && p.y <= 420) {
+      const i = Math.floor((p.x - 12) / 112);
+      if (i < 0 || i > 2) return;
+      if (i === 0) {
+        if (power < 6) power++;
+        else { score += 50; pop('+50'); }
+      }
+      if (i === 1) {
+        if (rate > .07) rate = Math.max(.07, rate * .82);
+        else { score += 50; pop('+50'); }
+      }
+      if (i === 2) {
+        if (spread < 5) spread++;
+        if (health < MAX_HP) health++;
+        else if (spread >= 5) { score += 50; pop('+50'); }
+      }
+      choices = false;
+      upgrades++;
+      pop('升级完成');
+    }
+    return;
+  }
+  turret = Math.max(25, Math.min(335, p.x));
+}
+function snapshot() {
+  return {
+    phase, score, elapsed: Number(elapsed.toFixed(2)), muted, assetsReady: art.filter(readyImg).length,
+    wave, health, kills, power, fireInterval: rate, spread, upgradeChoices: choices, upgrades,
+    enemies: enemies.length, cards: cards.length, waves: WAVES, bestScore, rankOpen: lbOpen, rankMode: lbMode,
+    runs: runs.length, sector: sectorOf(wave), boss: enemies.filter(e => e.boss).length,
+    targets: enemies.slice(0, 10).map(e => ({ x: Math.round(e.x), y: Math.round(e.y), hp: e.hp, boss: e.boss || 0 })),
+    cardList: cards.map(a => ({ x: Math.round(a.x), y: Math.round(a.y) })),
+  };
+}
+function hud() { return '波次 ' + wave + '/' + WAVES + '   ♥' + health + '   击杀 ' + kills; }
+
+function update(dt) {
+  for (const ex of explosions) ex.t += dt;
+  explosions = explosions.filter(ex => ex.t < .4);
+  if (choices) return;
+  waveTime += dt;
+  fire -= dt;
+  if ((wave === 10 || wave === 20) && !bossSpawned && waveTime >= 1.2) {
+    bossSpawned = true;
+    const big = wave === 20;
+    const hp = big ? 320 : 90;
+    enemies.push({
+      x: 180, y: big ? 185 : 175, hp, max: hp, kind: 2, elite: false, boss: big ? 2 : 1, flash: 0,
+      speed: big ? 10 : 14, rw: big ? 62 : 52, rh: big ? 36 : 30,
+    });
+    banner = { title: '警 告', sub: big ? '母舰核心逼近' : '敌方旗舰来袭', t: 2.4, life: 2.4, color: '#ff9d9d' };
+    tone(120);
+  }
+  const count = waveCount(wave), gap = spawnGap(wave);
+  while (spawned < count && waveTime >= spawned * gap) {
+    const lane = (spawned + wave) % 3;
+    const kind = spawned % 3;
+    const every = wave >= 16 ? 4 : wave >= 11 ? 5 : 6;
+    const elite = wave >= 3 && spawned % every === every - 1;
+    let hp = enemyHp(wave) + (elite ? 2 : 0);
+    let speed = 46 + wave * 5 + (elite ? 8 : 0);
+    if (kind === 0) speed += 12;
+    if (kind === 2) { hp += 1; speed -= 10; }
+    enemies.push({ x: 60 + lane * 120, y: 100, hp, max: hp, kind, elite, flash: 0, speed });
+    spawned++;
+  }
+  if (fire <= 0) {
+    fire = rate;
+    for (let i = 0; i < spread; i++) bullets.push({ x: turret, y: 552, vx: (i - (spread - 1) / 2) * 70 });
+    tone(190);
+  }
+  for (const b of bullets) { b.y -= 470 * dt; b.x += b.vx * dt; }
+  for (const e of enemies) {
+    e.flash = Math.max(0, (e.flash || 0) - dt);
+    e.y += e.speed * dt;
+    for (const b of bullets) {
+      if (b.y > -30 && Math.abs(b.x - e.x) < (e.rw || 21) && Math.abs(b.y - e.y) < (e.rh || 22)) {
+        e.hp -= power;
+        e.flash = .1;
+        b.y = -100;
+        burst(e.x, e.y, '#88e0ff', 3);
+        if (e.hp <= 0) break;
+      }
+    }
+    if (e.hp <= 0) {
+      kills++;
+      score += e.boss ? (e.boss === 2 ? 1000 : 300) : e.elite ? 30 : 10;
+      explosions.push({ x: e.x, y: e.y, t: 0 });
+      impact(e.x, e.y, e.boss ? '#ffd76e' : '#ffe295', e.boss ? 60 : 22);
+      if (e.boss) {
+        shake = Math.max(shake, 14);
+        cards.push({ x: e.x - 26, y: e.y });
+        cards.push({ x: e.x + 26, y: e.y });
+        pop(e.boss === 2 ? '母舰击破！' : '旗舰击破！', 180, 300, '#ffd76e');
+      } else if (kills % CARD_EVERY === 0) {
+        cards.push({ x: e.x, y: e.y });
+      }
+      e.dead = true;
+    } else if (e.y >= 548) {
+      health -= e.boss ? 3 : 1;
+      e.dead = true;
+      hit();
+      if (health <= 0) { end(false, '防线失守 · 波次 ' + wave); return; }
+    }
+  }
+  enemies = enemies.filter(e => !e.dead);
+  bullets = bullets.filter(b => b.y > -25 && b.x > -20 && b.x < 380);
+  for (const card of cards) {
+    card.y += 125 * dt;
+    if (card.y > 515 && Math.abs(card.x - turret) < 48) {
+      card.dead = true;
+      choices = true;
+      labels = [];
+    } else if (card.y > 625) card.dead = true;
+  }
+  cards = cards.filter(a => !a.dead);
+  if (waveTime >= 6 && spawned >= count && !enemies.length) {
+    score += 25 * wave;
+    if (wave === WAVES) {
+      score += 500;
+      end(true, '二十波守住了防线');
+      return;
+    }
+    const prevSector = sectorOf(wave);
+    wave++;
+    waveTime = 0;
+    spawned = 0;
+    bossSpawned = false;
+    if (sectorOf(wave) !== prevSector) announceSector(sectorOf(wave));
+    else pop('新一波 ' + wave);
+  }
+}
+
+function draw() {
+  const sec = sectorOf(wave), S = SECTORS[sec];
+  rect(0, 0, W, H, '#10172e');
+  tile(0, 0, 95, W, 545, 180, clock * (12 + sec * 3));
+  rect(0, 95, W, 545, S.tint);
+  for (let i = 0; i < 44; i++) {
+    const y = (i * 79 + clock * (i % 3 ? 22 : 45)) % 640;
+    rect((i * 83) % 360, y, i % 4 ? 1 : 2, 2, S.star);
+  }
+  for (const x of [60, 180, 300]) {
+    rect(x - 47, 100, 94, 456, '#15233c9c');
+    for (let i = 0; i < 11; i++) rect(x - 1, 100 + (i * 46 + clock * 25) % 445, 2, 14, S.lane);
+  }
+  if (sec === 1) {
+    for (let i = 0; i < 5; i++) {
+      const ax = (i * 97 + clock * 10) % 400 - 20;
+      const ay = (i * 131 + clock * 16) % 460 + 130;
+      circle(ax, ay, 7 + i * 1.6, 'rgba(88,76,112,0.45)');
+      circle(ax - 2, ay - 2, 2 + i * .4, 'rgba(170,160,195,0.22)');
+    }
+  }
+  if (sec === 3) {
+    const g = c.createRadialGradient(180, 150, 20, 180, 150, 190);
+    g.addColorStop(0, 'rgba(255,190,90,0.18)');
+    g.addColorStop(1, 'rgba(255,190,90,0)');
+    c.fillStyle = g;
+    c.fillRect(0, 100, 360, 430);
+  }
+  tile(1, 0, 559, W, 81, 90);
+  rect(0, 559, W, 81, S.deck);
+  rect(0, 558, 360, 3, S.lane);
+  for (const e of enemies) {
+    const idx = 4 + (e.kind || 0), base = e.kind === 2 ? 53 : e.kind === 1 ? 49 : 41;
+    const scale = e.boss ? (e.boss === 2 ? 2.8 : 2.1) : e.elite ? 1.25 : 1;
+    const w = base * scale, h = 43 * scale;
+    const top = e.y - h / 2;
+    sprite(idx, e.x - w / 2, top, w, h);
+    if (e.flash > 0) {
+      c.save(); c.globalAlpha = e.flash * 5; c.globalCompositeOperation = 'screen';
+      sprite(idx, e.x - w / 2, top, w, h);
+      c.restore();
+      circle(e.x, e.y, 9, '#ffffffe0');
+    }
+    const barW = e.boss ? 0 : e.elite ? 44 : 36;
+    if (barW) {
+      const barY = top - 8;
+      if (e.elite) text('★', e.x, barY - 6, 12, '#ffd76e');
+      rect(e.x - barW / 2, barY, barW, 4, '#26334d');
+      rect(e.x - barW / 2, barY, barW * e.hp / e.max, 4, e.elite ? '#ffb45e' : '#f3c37d');
+    }
+  }
+  for (const b of bullets) {
+    c.save(); c.shadowColor = '#a0fff1'; c.shadowBlur = 8;
+    rect(b.x - 2, b.y - 10, 4, 16, '#b0fff4');
+    c.restore();
+  }
+  for (const a of cards) sprite(7, a.x - 17, a.y - 22, 34, 44);
+  for (const ex of explosions) {
+    const f = Math.min(3, Math.floor(ex.t / .1)), sz = 50 + f * 12;
+    sprite(8 + f, ex.x - sz / 2, ex.y - sz / 2, sz, sz);
+  }
+  sprite(spread > 1 ? 3 : 2, turret - 32, 536, 64, 74);
+
+  panel(10, 10, 340, 48, '#101b2d');
+  sprite(12, 8, 7, 344, 55);
+  panel(24, 64, 312, 29, '#17283d');
+  text('深空截击', 22, 39, 16, '#ffffff', 'left');
+  text(S.name, 180, 39, 11, '#9fb8cf');
+  text(muted ? '静音' : '声音', 325, 39, 12);
+  text(hud(), 180, 84, 16);
+  let bossEnemy = null;
+  for (const e of enemies) if (e.boss) { bossEnemy = e; break; }
+  if (bossEnemy) {
+    panel(28, 98, 304, 24, 'rgba(8,18,34,0.86)');
+    text(bossEnemy.boss === 2 ? '母舰核心' : '敌方旗舰', 38, 114, 9, '#ffb0b0', 'left');
+    rect(96, 105, 222, 7, '#26334d');
+    rect(96, 105, 222 * bossEnemy.hp / bossEnemy.max, 7, '#ff8d6a');
+  }
+  if (banner) {
+    const a = Math.max(0, Math.min(1, banner.t / .45, (banner.life - banner.t) / .25));
+    if (a > 0) {
+      c.save();
+      c.globalAlpha = a;
+      panel(52, 205, 256, 76, 'rgba(8,18,34,0.92)');
+      text(banner.title, 180, 243, 22, banner.color || '#9fe7ff');
+      text(banner.sub, 180, 265, 13, '#d7e6f5');
+      c.restore();
+    }
+  }
+
+  if (phase === 'ready') {
+    panel(RANK_BTN.x, RANK_BTN.y, RANK_BTN.w, RANK_BTN.h, '#1d3b57');
+    text('排行榜', 62, 591, 13, '#9fe7ff');
+    text('最高 ' + bestScore, 62, 610, 10, '#8fb4d9');
+    panel(118, 565, 228, 58);
+    text('触摸即可开始', 232, 594, 14, '#8fe6bd');
+    text('拖动炮台瞄准 · 接住升级卡', 232, 612, 9, '#8fb4d9');
+    if (elapsed < 3) {
+      const x = 180 + Math.sin(clock * 25) * 40;
+      panel(36, 461, 288, 37, '#112236');
+      text('左右拖动瞄准，接住卡片三选一升级', 180, 485, 11, '#fff8d4');
+      if (sprite(13, x - 24, 501, 48, 58)) { } else text('☝', x, 540, 40);
+      text('↔', 180, 548, 28, '#ffe49c');
+    }
+  }
+  if (phase === 'won' || phase === 'lost') {
+    rect(0, 100, 360, 540, '#06101fe8');
+    text(phase === 'won' ? '挑战成功' : '挑战结束', 180, 254, 30);
+    text(result, 180, 298, 16);
+    text('得分 ' + score, 180, 334, 22, '#ffe299');
+    text((newBest ? '新纪录！' : '最高分 ') + (newBest ? '' : bestScore), 180, 358, 12, newBest ? '#ffd76e' : '#8fb4d9');
+    panel(65, 370, 230, 56, '#23745b');
+    text('再来一局 ↻', 180, 405, 20);
+    panel(END_RANK_BTN.x, END_RANK_BTN.y, END_RANK_BTN.w, END_RANK_BTN.h, '#1d3b57');
+    text('排行榜', 180, END_RANK_BTN.y + 26, 14, '#9fe7ff');
+  }
+
+  if (choices) {
+    rect(0, 100, 360, 540, '#091326ed');
+    text('选择一张升级卡', 180, 235, 20);
+    const titles = ['火力 +1', '射速 +18%', '散射 + 修复'];
+    for (let i = 0; i < 3; i++) {
+      panel(12 + i * 112, 270, 106, 150, ['#6a4867', '#355f76', '#426d5c'][i]);
+      sprite(7, 26 + i * 112, 277, 78, 106);
+      text(['✦', '»', '↟'][i], 65 + i * 112, 322, 32);
+      rect(18 + i * 112, 352, 94, 21, 'rgba(8,14,24,0.7)');
+      text(titles[i], 65 + i * 112, 367, 12);
+      text('点击选择', 65 + i * 112, 402, 12, '#f8e8b9');
+    }
+  }
+  if (lbOpen) {
+    if (lbMode === 'friend') drawFriendRank(); else drawLocalRank();
+  }
+}
+
+function frame(ms) {
+  const now = typeof ms === 'number' ? ms : Date.now();
+  const dt = hidden ? 0 : Math.min(.033, Math.max(0, (now - last) / 1000 || 0));
+  last = now;
+  clock += dt;
+  if (phase === 'playing') { elapsed += dt; update(dt); }
+  if (banner) { banner.t -= dt; if (banner.t <= 0) banner = null; }
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.fillStyle = '#090f1c';
+  c.fillRect(0, 0, canvas.width, canvas.height);
+  c.setTransform(view.scale, 0, 0, view.scale, view.ox, view.oy);
+  c.save();
+  if (shake > 0) {
+    c.translate((Math.random() - .5) * shake, (Math.random() - .5) * shake);
+    shake = Math.max(0, shake - dt * 28);
+  }
+  draw();
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.t -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 200 * dt;
+    if (p.t <= 0) { particles.splice(i, 1); continue; }
+    circle(p.x, p.y, 2, p.color);
+  }
+  for (let i = labels.length - 1; i >= 0; i--) {
+    const p = labels[i];
+    p.t -= dt; p.y -= dt * 50;
+    text(p.text, p.x, p.y, 23 + Math.sin(Math.min(1, (1 - p.t) * 4) * Math.PI) * 8, p.color);
+    if (p.t <= 0) labels.splice(i, 1);
+  }
+  c.restore();
+  if (flash > 0) {
+    c.save(); c.globalAlpha = Math.min(.38, flash * 2);
+    rect(0, 100, 360, 540, '#ffffff');
+    c.restore();
+    flash = Math.max(0, flash - dt);
+  }
+  requestAnimationFrame(frame);
+}
+
+init();
+const root = typeof GameGlobal !== 'undefined' ? GameGlobal : globalThis;
+root.__omGame = {
+  state: snapshot, start, restart, openRank, closeRank,
+  addScore(n) { score += n; },
+};
+if (wx.__dev) {
+  root.__omGame.devJump = n => {
+    if (phase !== 'playing') { phase = 'playing'; elapsed = 0; init(); }
+    wave = Math.max(1, Math.min(WAVES, n | 0));
+    waveTime = 1.15; spawned = 0; bossSpawned = false;
+    enemies = []; bullets = []; cards = []; choices = false; labels = []; banner = null;
+    health = Math.max(health, 6); power = 5; rate = .09; spread = 3;
+    announceSector(sectorOf(wave));
+  };
+  root.__omGame.devCard = () => { cards.push({ x: turret, y: 514 }); };
+}
+requestAnimationFrame(frame);

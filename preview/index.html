@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<link rel="icon" href="data:,">
+<title>深空截击 · 预览</title>
+<style>
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#090f1c}
+canvas{display:block;width:100vw;height:100vh;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<script>
+(function () {
+  var cv = document.getElementById('game');
+  var pointers = new Map();
+  var actx = null;
+
+  cv.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+
+  function touch(e) {
+    return { identifier: e.pointerId, clientX: e.clientX, clientY: e.clientY };
+  }
+  function allTouches() {
+    var out = [];
+    pointers.forEach(function (e) { out.push(touch(e)); });
+    return out;
+  }
+
+  window.wx = {
+    __assetBase: '../',
+    __dev: true,
+    getWindowInfo: function () {
+      return { windowWidth: innerWidth, windowHeight: innerHeight, pixelRatio: Math.min(2, devicePixelRatio || 1) };
+    },
+    createCanvas: function () { return cv; },
+    createImage: function () { return new Image(); },
+    getStorageSync: function (k) {
+      try { var v = localStorage.getItem('dsi_' + k); return v === null ? '' : JSON.parse(v); } catch (e) { return ''; }
+    },
+    setStorageSync: function (k, v) {
+      try { localStorage.setItem('dsi_' + k, JSON.stringify(v)); } catch (e) { }
+    },
+    onTouchStart: function (fn) {
+      cv.addEventListener('pointerdown', function (e) {
+        e.preventDefault();
+        pointers.set(e.pointerId, e);
+        fn({ touches: allTouches(), changedTouches: [touch(e)] });
+      });
+    },
+    onTouchMove: function (fn) {
+      addEventListener('pointermove', function (e) {
+        if (!pointers.has(e.pointerId)) return;
+        e.preventDefault();
+        pointers.set(e.pointerId, e);
+        fn({ touches: allTouches(), changedTouches: [touch(e)] });
+      });
+    },
+    onTouchEnd: function (fn) {
+      addEventListener('pointerup', function (e) {
+        if (!pointers.has(e.pointerId)) return;
+        var t = touch(e);
+        pointers.delete(e.pointerId);
+        fn({ touches: allTouches(), changedTouches: [t] });
+      });
+    },
+    onTouchCancel: function (fn) {
+      addEventListener('pointercancel', function (e) {
+        if (!pointers.has(e.pointerId)) return;
+        var t = touch(e);
+        pointers.delete(e.pointerId);
+        fn({ touches: allTouches(), changedTouches: [t] });
+      });
+    },
+    onShow: function (fn) {
+      document.addEventListener('visibilitychange', function () { if (!document.hidden) fn(); });
+    },
+    onHide: function (fn) {
+      document.addEventListener('visibilitychange', function () { if (document.hidden) fn(); });
+    },
+    onWindowResize: function (fn) {
+      addEventListener('resize', function () { fn({ windowWidth: innerWidth, windowHeight: innerHeight }); });
+    },
+    createWebAudioContext: function () {
+      if (!actx) {
+        var A = window.AudioContext || window.webkitAudioContext;
+        if (A) actx = new A();
+      }
+      return actx;
+    },
+    setUserCloudStorage: function (o) {
+      try { localStorage.setItem('dsi_cloud', JSON.stringify(o.KVDataList)); } catch (e) { }
+      if (o && o.success) o.success({});
+    }
+  };
+
+  var s = document.createElement('script');
+  s.src = '../game.js';
+  s.onerror = function () {
+    document.body.innerHTML = '<pre style="color:#f88;padding:20px">game.js 加载失败</pre>';
+  };
+  document.body.appendChild(s);
+})();
+</script>
+</body>
+</html>

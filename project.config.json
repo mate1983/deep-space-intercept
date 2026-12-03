@@ -1,0 +1,19 @@
+{
+  "description": "深空截击 - 三线炮台守 20 波",
+  "packOptions": {
+    "ignore": []
+  },
+  "setting": {
+    "urlCheck": false,
+    "es6": true,
+    "enhance": true,
+    "postcss": false,
+    "minified": true,
+    "newFeature": true
+  },
+  "compileType": "game",
+  "libVersion": "3.8.10",
+  "appid": "touristappid",
+  "projectname": "deep-space-intercept",
+  "condition": {}
+}
