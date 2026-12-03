@@ -527,7 +527,7 @@ function draw() {
     text('触摸即可开始', 232, 594, 14, '#8fe6bd');
     text('拖动炮台瞄准 · 接住升级卡', 232, 612, 9, '#8fb4d9');
     if (elapsed < 3) {
-      const x = 180 + Math.sin(clock * 25) * 40;
+      const x = 180 + Math.sin(clock * 3.2) * 40;
       panel(36, 461, 288, 37, '#112236');
       text('左右拖动瞄准，接住卡片三选一升级', 180, 485, 11, '#fff8d4');
       if (sprite(13, x - 24, 501, 48, 58)) { } else text('☝', x, 540, 40);
