@@ -34,6 +34,8 @@ let muted = store.get('muted', false) === true;
 let bestScore = Number(store.get('bestScore', 0)) || 0;
 let runs = store.get('runs', []);
 if (!Array.isArray(runs)) runs = [];
+let medals = store.get('medals', []);
+if (!Array.isArray(medals)) medals = [];
 
 const ART_BASE = (wx.__assetBase || '') + 'assets/';
 const ART_FILES = {
@@ -142,14 +144,21 @@ function tone(f = 520) {
   } catch (e) { }
 }
 
-function submitScore() {
+function medalCounts() {
+  const cnt = [0, 0, 0];
+  for (const m of medals) if (m && m.place >= 0 && m.place < 3) cnt[m.place]++;
+  return cnt;
+}
+function submitCloud() {
   if (!wx.setUserCloudStorage) return;
-  try {
-    wx.setUserCloudStorage({
-      KVDataList: [{ key: 'score', value: JSON.stringify({ wxgame: { score: score, update_time: Math.floor(Date.now() / 1000) } }) }],
-      fail() { },
-    });
-  } catch (e) { }
+  const KVDataList = [{ key: 'score', value: JSON.stringify({ wxgame: { score: bestScore, update_time: Math.floor(Date.now() / 1000) } }) }];
+  if (medals.length) {
+    KVDataList.push({ key: 'medal', value: JSON.stringify({ v: 1, m: medals.slice(0, 10).map(m => [m.place, m.score, m.wave, m.ts]) }) });
+  }
+  try { wx.setUserCloudStorage({ KVDataList, fail() { } }); } catch (e) { }
+}
+function fanfare() {
+  [784, 988, 1319].forEach((f, i) => setTimeout(() => tone(f), i * 150));
 }
 function recordRun() {
   const prevBest = bestScore;
@@ -157,7 +166,6 @@ function recordRun() {
   if (newBest) {
     bestScore = score;
     store.set('bestScore', bestScore);
-    submitScore();
   }
   const entry = { score, wave, win: phase === 'won', ts: Date.now() };
   runs.push(entry);
@@ -165,6 +173,14 @@ function recordRun() {
   runs = runs.slice(0, 5);
   lastRank = runs.indexOf(entry);
   store.set('runs', runs);
+  const awarded = lastRank >= 0 && lastRank < 3;
+  if (awarded) {
+    medals.unshift({ place: lastRank, score, wave, ts: entry.ts });
+    medals = medals.slice(0, 20);
+    store.set('medals', medals);
+    fanfare();
+  }
+  if (newBest || awarded) submitCloud();
 }
 
 const RANK_BTN = { x: 14, y: 565, w: 96, h: 58 };
@@ -257,12 +273,11 @@ function openRank() {
   lbOpen = true;
   tone(660);
   const sc = getSharedCanvas();
-  if (sc && odcRef) {
-    lbMode = 'friend';
-    try { odcRef.postMessage({ type: 'show' }); } catch (e) { lbMode = 'local'; }
-  } else {
-    lbMode = 'local';
-  }
+  setRankMode(sc && odcRef ? 'friend' : 'local');
+}
+function setRankMode(m) {
+  lbMode = m;
+  if (m === 'friend' && odcRef) { try { odcRef.postMessage({ type: 'show' }); } catch (e) { } }
 }
 function closeRank() {
   if (!lbOpen) return;
@@ -270,17 +285,20 @@ function closeRank() {
   if (odcRef) { try { odcRef.postMessage({ type: 'hide' }); } catch (e) { } }
 }
 
-function drawLocalRank() {
-  rect(0, 0, W, H, '#06101fe8');
-  panel(24, 84, 312, 492, '#101d33');
-  text('排行榜', 180, 124, 23, '#9fe7ff');
-  text('本机最佳战绩', 180, 150, 12, '#8fb4d9');
+const RANK_TABS = [
+  { x: 40, y: 134, w: 90, h: 28, mode: 'friend', label: '好友榜' },
+  { x: 136, y: 134, w: 90, h: 28, mode: 'local', label: '本机榜' },
+  { x: 232, y: 134, w: 90, h: 28, mode: 'medal', label: '奖牌' },
+];
+
+function drawLocalRuns() {
   if (!runs.length) {
     text('还没有战绩', 180, 300, 18);
     text('先来守一波防线', 180, 332, 13, '#9fb8cf');
+    return;
   }
   runs.slice(0, 5).forEach((r, i) => {
-    const y = 172 + i * 62;
+    const y = 182 + i * 62;
     panel(40, y, 280, 52, i === 0 ? '#1d3d52' : '#16283f');
     if (i < 3) medallion(64, y + 28, i);
     else text('#' + (i + 1), 64, y + 33, 18, '#9fb8cf');
@@ -288,20 +306,52 @@ function drawLocalRank() {
     text('第 ' + r.wave + ' 波' + (r.win ? ' · 通关' : ''), 140, y + 46, 11, '#8fb4d9', 'left');
     text(r.ts ? new Date(r.ts).toLocaleDateString() : '', 300, y + 33, 10, '#6f8ca6', 'right');
   });
-  text('好友排行需在微信内打开', 180, 514, 12, '#8fb4d9');
-  text('轻触任意处关闭', 180, 552, 13, '#9fe7ff');
 }
 
-function drawFriendRank() {
-  const sc = getSharedCanvas();
-  if (sc && sc.width > 0) {
-    c.drawImage(sc, 0, 0, sc.width, sc.height, 0, 0, W, H);
-  } else {
-    rect(0, 0, W, H, '#06101fe8');
-    panel(40, 260, 280, 110, '#101d33');
-    text('好友排行加载中…', 180, 318, 16, '#9fe7ff');
-    text('轻触任意处关闭', 180, 410, 12, '#8fb4d9');
+function drawMedalRuns() {
+  if (!medals.length) {
+    text('还没有奖牌', 180, 300, 18);
+    text('冲进本机榜前三就能获得奖牌', 180, 332, 12, '#9fb8cf');
+    return;
   }
+  const cnt = medalCounts();
+  for (let i = 0; i < 3; i++) {
+    const x = 108 + i * 72;
+    medallion(x, 202, i);
+    text('×' + cnt[i], x + 15, 207, 13, '#dfe9f5', 'left');
+  }
+  medals.slice(0, 5).forEach((m, i) => {
+    const y = 232 + i * 56;
+    panel(40, y, 280, 50, '#16283f');
+    medallion(64, y + 26, m.place);
+    text(['金牌', '银牌', '铜牌'][m.place] + ' · 第 ' + m.wave + ' 波', 96, y + 21, 12, '#dfe9f5', 'left');
+    text(String(m.score), 300, y + 21, 15, '#fff0a8', 'right');
+    text(m.ts ? new Date(m.ts).toLocaleDateString() : '', 96, y + 38, 9, '#6f8ca6', 'left');
+  });
+  if (medals.length > 5) text('仅显示最近 5 枚 · 共 ' + medals.length + ' 枚', 180, 524, 10, '#6f8ca6');
+}
+
+function drawRank() {
+  rect(0, 0, W, H, '#06101fe8');
+  const sc = lbMode === 'friend' ? getSharedCanvas() : null;
+  const live = !!(sc && odcRef && sc.width > 0);
+  if (live) c.drawImage(sc, 0, 0, sc.width, sc.height, 0, 0, W, H);
+  else panel(24, 84, 312, 492, '#101d33');
+  c.fillStyle = '#101d33';
+  rr(24, 84, 312, 92, 12); c.fill();
+  text('排行榜', 180, 118, 21, '#9fe7ff');
+  for (const t of RANK_TABS) {
+    const on = lbMode === t.mode;
+    panel(t.x, t.y, t.w, t.h, on ? '#2b6f8f' : '#16283f');
+    text(t.label, t.x + t.w / 2, t.y + 19, 12, on ? '#ffffff' : '#8fb4d9');
+  }
+  if (lbMode === 'local') drawLocalRuns();
+  else if (lbMode === 'medal') drawMedalRuns();
+  else if (!live) {
+    text('好友排行需在微信内打开', 180, 300, 16, '#9fe7ff');
+    text('可以先看看本机榜', 180, 332, 12, '#8fb4d9');
+  }
+  text('轻触任意处关闭', 180, 552, 13, '#9fe7ff');
 }
 
 const touch = {
@@ -312,7 +362,13 @@ wx.onTouchStart(e => {
   if (!t) return;
   wake();
   const p = touch.pos(t);
-  if (lbOpen) { closeRank(); return; }
+  if (lbOpen) {
+    if (p.y >= 128 && p.y <= 168) {
+      for (const tb of RANK_TABS) if (p.x >= tb.x && p.x <= tb.x + tb.w) { setRankMode(tb.mode); return; }
+    }
+    closeRank();
+    return;
+  }
   if (phase === 'ready' && inRect(p, RANK_BTN)) { openRank(); return; }
   if (phase === 'ready' && inRect(p, FACE_BTN)) { faceHold = { id: t.identifier, t0: Date.now() }; return; }
   if ((phase === 'won' || phase === 'lost') && inRect(p, END_RANK_BTN)) { openRank(); return; }
@@ -457,7 +513,7 @@ function snapshot() {
     phase, score, elapsed: Number(elapsed.toFixed(2)), muted, avatarReady, assetsReady: Object.keys(art).filter(k => readyImg(art[k])).length,
     wave, tier: tierOf(wave), health, kills, power, fireInterval: rate, spread, upgradeChoices: choices, upgrades,
     enemies: enemies.length, cards: cards.length, bestScore, rankOpen: lbOpen, rankMode: lbMode,
-    runs: runs.length, sector: sectorOf(wave), boss: enemies.filter(e => e.boss).length,
+    runs: runs.length, medals: medals.length, medalCounts: medalCounts(), sector: sectorOf(wave), boss: enemies.filter(e => e.boss).length,
     targets: enemies.slice(0, 10).map(e => ({ x: Math.round(e.x), y: Math.round(e.y), hp: e.hp, boss: e.boss || 0, elite: e.elite ? 1 : 0, meteor: e.meteor ? 1 : 0 })),
     cardList: cards.map(a => ({ x: Math.round(a.x), y: Math.round(a.y) })),
   };
@@ -717,7 +773,7 @@ function draw() {
     text('得分 ' + score, 180, 334, 22, '#ffe299');
     if (lastRank >= 0 && lastRank < 3) {
       medallion(124, 356, lastRank);
-      text((newBest ? '新纪录 · ' : '') + '本机第 ' + (lastRank + 1) + ' 名', 142, 361, 12, '#ffd76e', 'left');
+      text((newBest ? '新纪录 · ' : '') + '获得' + ['金牌', '银牌', '铜牌'][lastRank], 142, 361, 12, '#ffd76e', 'left');
     } else {
       text((newBest ? '新纪录！' : '最高分 ') + (newBest ? '' : bestScore), 180, 358, 12, newBest ? '#ffd76e' : '#8fb4d9');
     }
@@ -740,9 +796,7 @@ function draw() {
       text('点击选择', 65 + i * 112, 402, 12, '#f8e8b9');
     }
   }
-  if (lbOpen) {
-    if (lbMode === 'friend') drawFriendRank(); else drawLocalRank();
-  }
+  if (lbOpen) drawRank();
 }
 
 function frame(ms) {

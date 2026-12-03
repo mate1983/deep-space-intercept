@@ -6,6 +6,7 @@ sharedCanvas.height = DH * S;
 
 const state = { loading: true, error: false, rows: [] };
 const avatars = {};
+let selfMedals = null;
 
 function rr(x, y, w, h, r) {
   ctx.beginPath();
@@ -67,12 +68,6 @@ function draw() {
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = '#9fe7ff';
-  ctx.font = '700 23px sans-serif';
-  ctx.fillText('好友排行', 180, 126);
-  ctx.fillStyle = '#8fb4d9';
-  ctx.font = '400 11px sans-serif';
-  ctx.fillText('得分越高，排名越靠前', 180, 150);
 
   if (state.loading) {
     ctx.fillStyle = '#8fb4d9';
@@ -96,7 +91,7 @@ function draw() {
     ctx.fillText('邀请好友一起守护防线', 180, 354);
   } else {
     state.rows.forEach((row, i) => {
-      const y = 166 + i * 44;
+      const y = 180 + i * 42;
       ctx.fillStyle = i === 0 ? '#1d3d52' : (i % 2 ? '#152741' : '#132338');
       rr(38, y, 284, 38, 8);
       ctx.fill();
@@ -140,12 +135,38 @@ function draw() {
       ctx.font = '700 15px sans-serif';
       ctx.fillText(String(row.score), 306, y + 24);
     });
+    drawSelfMedals();
   }
+}
 
+function drawSelfMedals() {
+  if (!selfMedals || !selfMedals.length) return;
+  const cnt = [0, 0, 0];
+  for (const m of selfMedals) if (Array.isArray(m) && m[0] >= 0 && m[0] < 3) cnt[m[0]]++;
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#9fe7ff';
-  ctx.font = '600 12px sans-serif';
-  ctx.fillText('轻触任意处关闭', 180, 590);
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = '#8fb4d9';
+  ctx.font = '500 11px sans-serif';
+  ctx.fillText('云端奖牌记录  金 ' + cnt[0] + ' · 银 ' + cnt[1] + ' · 铜 ' + cnt[2], 180, 540);
+}
+
+function loadSelf() {
+  try {
+    if (!wx.getUserCloudStorage) return;
+    wx.getUserCloudStorage({
+      keyList: ['medal'],
+      success(res) {
+        let raw = null;
+        (res.KVDataList || []).forEach(kv => { if (kv.key === 'medal') raw = kv.value; });
+        if (!raw) return;
+        try {
+          const v = typeof raw === 'string' ? JSON.parse(raw) : raw;
+          if (v && Array.isArray(v.m)) { selfMedals = v.m; draw(); }
+        } catch (e) { }
+      },
+      fail() { },
+    });
+  } catch (e) { }
 }
 
 function load() {
@@ -153,6 +174,7 @@ function load() {
   state.error = false;
   state.rows = [];
   draw();
+  loadSelf();
   if (!wx.getFriendCloudStorage) {
     state.loading = false;
     state.error = true;

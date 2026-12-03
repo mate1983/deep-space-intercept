@@ -21,8 +21,11 @@ Modifications for this project:
 - Custom pilot portrait: the player can pick a local photo, which is
   cropped and stored only in local storage on the device. It is never
   uploaded or transmitted.
-- Gold/silver/bronze medals for the top 3 places on the local and
-  friend leaderboards.
-- Local top-5 leaderboard and WeChat friend leaderboard via the open
-  data context.
+- Gold/silver/bronze medals for the top 3 places. Medal records are
+  kept locally and a summary (latest 10 records) is synced to WeChat's
+  hosted KV storage via wx.setUserCloudStorage (key "medal"), next to
+  the leaderboard score (key "score"). No images or personal
+  information are uploaded.
+- Local top-5 leaderboard, WeChat friend leaderboard via the open data
+  context, and a medal-record tab in the rank overlay.
 - Web preview shim under preview/ for local testing.
