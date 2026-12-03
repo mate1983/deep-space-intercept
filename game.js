@@ -1,4 +1,4 @@
-// Deep Space Intercept (深空截击) - WeChat mini game
+// Meow Intercept (喵喵截击) - WeChat mini game
 // Derived from nexu-io/opengame template "lane-turret" (Apache-2.0). See NOTICE.
 const W = 360, H = 640;
 const START_HP = 5, MAX_HP = 8, CARD_EVERY = 14;
@@ -36,34 +36,31 @@ let runs = store.get('runs', []);
 if (!Array.isArray(runs)) runs = [];
 
 const ART_BASE = (wx.__assetBase || '') + 'assets/';
-const art = Array.from({ length: 16 }, (_, i) => {
+const ART_FILES = {
+  bg: '00.jpg', deck: '01.jpg', pilot: '02.png', meteor: '03.png',
+  octo: '04.png', hedge: '05.png', beetle: '06.png', chest: '07.png',
+  plaque: '12.png', hand: '13.png', bossflag: '14.png', bossclaw: '15.png',
+};
+const art = {};
+for (const k in ART_FILES) {
   const im = wx.createImage();
   im.__ok = false;
   im.onload = () => { im.__ok = true; };
-  im.src = ART_BASE + ('0' + i).slice(-2) + '.png';
-  return im;
-});
+  im.src = ART_BASE + ART_FILES[k];
+  art[k] = im;
+}
 function readyImg(im) { return !!im && (im.__ok === true || (im.width > 0 && im.height > 0) || (im.complete && im.naturalWidth > 0)); }
 
 const reduced = false;
 let phase = 'ready', elapsed = 0, clock = 0, score = 0, last = 0, shake = 0, audio = null, activePointer = null, px = 180;
 let flash = 0, hidden = false, newBest = false, banner = null, bossSpawned = false, eventArmed = false, eventAt = 1e9;
-let particles = [], labels = [], result = '', lbOpen = false, lbMode = 'local', shared = null, odcRef = null;
+let particles = [], labels = [], result = '', lbOpen = false, lbMode = 'local', shared = null, odcRef = null, lastRank = -1;
 
 function sprite(i, x, y, w, h, alpha = 1) {
   const im = art[i];
   if (!readyImg(im)) return false;
-  c.save(); c.globalAlpha = alpha; c.imageSmoothingEnabled = false; c.drawImage(im, x, y, w, h); c.restore();
+  c.save(); c.globalAlpha = alpha; c.imageSmoothingEnabled = true; c.drawImage(im, x, y, w, h); c.restore();
   return true;
-}
-function tile(i, x, y, w, h, size = 96, offset = 0) {
-  const im = art[i];
-  if (!readyImg(im)) return false;
-  c.save(); c.beginPath(); c.rect(x, y, w, h); c.clip();
-  for (let yy = y - size + offset % size; yy < y + h; yy += size)
-    for (let xx = x; xx < x + w; xx += size)
-      c.drawImage(im, xx, yy, size, size);
-  c.restore(); return true;
 }
 function rr(x, y, w, h, r) {
   c.beginPath();
@@ -80,6 +77,22 @@ function circle(x, y, r, color) { c.fillStyle = color; c.beginPath(); c.arc(x, y
 function text(s, x, y, size = 18, color = '#f8f5e7', align = 'center') {
   c.save(); c.fillStyle = color; c.font = `800 ${size}px sans-serif`; c.textAlign = align; c.lineJoin = 'round';
   c.strokeStyle = '#132131'; c.lineWidth = Math.max(2, size * .14); c.strokeText(s, x, y); c.fillText(s, x, y); c.restore();
+}
+const MEDALS = [
+  { edge: '#9a6a10', body: '#ffd76e', ribbon: '#d94b52' },
+  { edge: '#5f7080', body: '#dbe6ef', ribbon: '#4a83d6' },
+  { edge: '#8a4a24', body: '#e8a272', ribbon: '#59a05f' },
+];
+function medallion(x, y, place) {
+  const m = MEDALS[place] || MEDALS[0];
+  c.save();
+  c.fillStyle = m.ribbon;
+  c.beginPath(); c.moveTo(x - 7, y - 18); c.lineTo(x + 7, y - 18); c.lineTo(x + 3.5, y - 9); c.lineTo(x - 3.5, y - 9); c.closePath(); c.fill();
+  circle(x, y, 10, m.edge);
+  circle(x, y, 8, m.body);
+  c.fillStyle = m.edge; c.font = '800 11px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.fillText(String(place + 1), x, y + .5);
+  c.restore();
 }
 function impact(x, y, color = '#fff4b0', amount = 24) { burst(x, y, color, amount); flash = .11; shake = Math.max(shake, 4); }
 function burst(x, y, color = '#ffe296', n = 14) {
@@ -107,7 +120,7 @@ function announceSector(i) {
 function start() { if (phase === 'ready') { phase = 'playing'; announceSector(0); } }
 function restart() {
   phase = 'ready'; elapsed = 0; score = 0; particles = []; labels = []; shake = 0; flash = 0; result = '';
-  activePointer = null; px = 180; lbOpen = false; newBest = false; init();
+  activePointer = null; px = 180; lbOpen = false; newBest = false; lastRank = -1; init();
 }
 
 function wake() {
@@ -146,15 +159,88 @@ function recordRun() {
     store.set('bestScore', bestScore);
     submitScore();
   }
-  runs.push({ score, wave, win: phase === 'won', ts: Date.now() });
+  const entry = { score, wave, win: phase === 'won', ts: Date.now() };
+  runs.push(entry);
   runs.sort((a, b) => b.score - a.score);
   runs = runs.slice(0, 5);
+  lastRank = runs.indexOf(entry);
   store.set('runs', runs);
 }
 
 const RANK_BTN = { x: 14, y: 565, w: 96, h: 58 };
+const FACE_BTN = { x: 14, y: 524, w: 96, h: 34 };
 const END_RANK_BTN = { x: 100, y: 432, w: 160, h: 40 };
 function inRect(p, r) { return p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h; }
+
+let avatarImg = null, avatarReady = false, faceHold = null, faceCv = null;
+function faceCanvas() {
+  if (faceCv) return faceCv;
+  try { if (wx.createOffscreenCanvas) faceCv = wx.createOffscreenCanvas({ width: 192, height: 192, type: '2d' }); } catch (e) { }
+  if (!faceCv) {
+    try { const cv2 = wx.createCanvas(); if (cv2 && cv2 !== canvas) { cv2.width = 192; cv2.height = 192; faceCv = cv2; } } catch (e) { }
+  }
+  return faceCv;
+}
+function setFace(src, persist) {
+  const im = wx.createImage();
+  im.onload = () => { avatarImg = im; avatarReady = true; };
+  im.onerror = () => { avatarImg = null; avatarReady = false; };
+  im.src = src;
+  if (persist) store.set('pilotFace', src);
+}
+function normalizeFace(path) {
+  const im = wx.createImage();
+  im.onload = () => {
+    let url = '';
+    try {
+      const cv2 = faceCanvas();
+      const g = cv2 && cv2.getContext('2d');
+      const s = Math.min(im.width, im.height) || 0;
+      if (g && s > 0) {
+        g.clearRect(0, 0, 192, 192);
+        g.drawImage(im, (im.width - s) / 2, (im.height - s) / 2, s, s, 0, 0, 192, 192);
+        url = cv2.toDataURL('image/jpeg', .85);
+      }
+    } catch (e) { url = ''; }
+    if (url && url.length && url.length < 300000) setFace(url, true);
+    else setFace(path, false);
+  };
+  im.onerror = () => { };
+  im.src = path;
+}
+function pickFace() {
+  const ok = res => { const p = res && res.tempFilePaths && res.tempFilePaths[0]; if (p) normalizeFace(p); };
+  try {
+    if (wx.chooseImage) {
+      wx.chooseImage({ count: 1, sizeType: ['compressed'], sourceType: ['album', 'camera'], success: ok, fail() { } });
+      return;
+    }
+    if (wx.chooseMedia) {
+      wx.chooseMedia({
+        count: 1, mediaType: ['image'], sourceType: ['album', 'camera'], sizeType: ['compressed'],
+        success(r) { const f = r && r.tempFiles && r.tempFiles[0]; if (f && f.tempFilePath) normalizeFace(f.tempFilePath); },
+        fail() { },
+      });
+    }
+  } catch (e) { }
+}
+function resetFace() { avatarReady = false; avatarImg = null; store.set('pilotFace', ''); }
+function bootFace() { const v = store.get('pilotFace', ''); if (typeof v === 'string' && v) setFace(v, false); }
+function faceSpot() { return { x: turret, y: 545, r: 19 }; }
+function drawPilotFace() {
+  if (!avatarReady || !readyImg(avatarImg)) return;
+  const p = faceSpot();
+  c.save();
+  c.beginPath(); c.arc(p.x, p.y, p.r, 0, Math.PI * 2); c.closePath(); c.clip();
+  c.drawImage(avatarImg, p.x - p.r, p.y - p.r, p.r * 2, p.r * 2);
+  c.restore();
+  c.save();
+  c.fillStyle = 'rgba(255,255,255,0.18)';
+  c.beginPath(); c.ellipse(p.x - p.r * .35, p.y - p.r * .42, p.r * .45, p.r * .26, -.6, 0, Math.PI * 2); c.fill();
+  c.strokeStyle = '#bff3ff'; c.globalAlpha = .85; c.lineWidth = 2;
+  c.beginPath(); c.arc(p.x, p.y, p.r - 1, 0, Math.PI * 2); c.stroke();
+  c.restore();
+}
 
 function getSharedCanvas() {
   if (shared) return shared;
@@ -196,7 +282,8 @@ function drawLocalRank() {
   runs.slice(0, 5).forEach((r, i) => {
     const y = 172 + i * 62;
     panel(40, y, 280, 52, i === 0 ? '#1d3d52' : '#16283f');
-    text('#' + (i + 1), 64, y + 33, 18, i === 0 ? '#ffd76e' : '#9fb8cf');
+    if (i < 3) medallion(64, y + 28, i);
+    else text('#' + (i + 1), 64, y + 33, 18, '#9fb8cf');
     text(String(r.score), 140, y + 30, 19, '#fff0a8', 'left');
     text('第 ' + r.wave + ' 波' + (r.win ? ' · 通关' : ''), 140, y + 46, 11, '#8fb4d9', 'left');
     text(r.ts ? new Date(r.ts).toLocaleDateString() : '', 300, y + 33, 10, '#6f8ca6', 'right');
@@ -227,6 +314,7 @@ wx.onTouchStart(e => {
   const p = touch.pos(t);
   if (lbOpen) { closeRank(); return; }
   if (phase === 'ready' && inRect(p, RANK_BTN)) { openRank(); return; }
+  if (phase === 'ready' && inRect(p, FACE_BTN)) { faceHold = { id: t.identifier, t0: Date.now() }; return; }
   if ((phase === 'won' || phase === 'lost') && inRect(p, END_RANK_BTN)) { openRank(); return; }
   if (p.x > 302 && p.y < 58) { muted = !muted; store.set('muted', muted); return; }
   if (phase === 'won' || phase === 'lost') {
@@ -250,13 +338,22 @@ function moveTouch(e) {
   if (phase === 'playing') input(p, false);
 }
 function endTouch(e) {
+  if (faceHold) {
+    const list = e.changedTouches || [];
+    for (let i = 0; i < list.length; i++) if (list[i].identifier === faceHold.id) {
+      const long = Date.now() - faceHold.t0 >= 600;
+      faceHold = null;
+      if (long && avatarReady) resetFace(); else pickFace();
+      return;
+    }
+  }
   if (activePointer === null) return;
   const list = e.changedTouches || [];
   for (let i = 0; i < list.length; i++) if (list[i].identifier === activePointer) { activePointer = null; return; }
 }
 wx.onTouchMove(moveTouch);
 wx.onTouchEnd(endTouch);
-if (wx.onTouchCancel) wx.onTouchCancel(endTouch);
+if (wx.onTouchCancel) wx.onTouchCancel(e => { faceHold = null; endTouch(e); });
 wx.onShow(() => { hidden = false; last = 0; });
 wx.onHide(() => { hidden = true; });
 if (wx.onWindowResize) {
@@ -357,7 +454,7 @@ function input(p, down) {
 }
 function snapshot() {
   return {
-    phase, score, elapsed: Number(elapsed.toFixed(2)), muted, assetsReady: art.filter(readyImg).length,
+    phase, score, elapsed: Number(elapsed.toFixed(2)), muted, avatarReady, assetsReady: Object.keys(art).filter(k => readyImg(art[k])).length,
     wave, tier: tierOf(wave), health, kills, power, fireInterval: rate, spread, upgradeChoices: choices, upgrades,
     enemies: enemies.length, cards: cards.length, bestScore, rankOpen: lbOpen, rankMode: lbMode,
     runs: runs.length, sector: sectorOf(wave), boss: enemies.filter(e => e.boss).length,
@@ -443,7 +540,7 @@ function update(dt) {
       health -= e.boss ? 3 : 1;
       e.dead = true;
       hit();
-      if (health <= 0) { end(false, '防线失守 · 波次 ' + wave); return; }
+      if (health <= 0) { end(false, '机长撤退 · 守到第 ' + wave + ' 波'); return; }
     }
   }
   enemies = enemies.filter(e => !e.dead);
@@ -474,7 +571,7 @@ function update(dt) {
 function draw() {
   const sec = sectorOf(wave), S = SECTORS[sec];
   rect(0, 0, W, H, '#10172e');
-  tile(0, 0, 95, W, 545, 180, clock * (12 + sec * 3));
+  if (readyImg(art.bg)) c.drawImage(art.bg, 0, 0, W, H);
   rect(0, 95, W, 545, S.tint);
   for (let i = 0; i < 44; i++) {
     const y = (i * 79 + clock * (i % 3 ? 22 : 45)) % 640;
@@ -488,8 +585,8 @@ function draw() {
     for (let i = 0; i < 5; i++) {
       const ax = (i * 97 + clock * 10) % 400 - 20;
       const ay = (i * 131 + clock * 16) % 460 + 130;
-      circle(ax, ay, 7 + i * 1.6, 'rgba(88,76,112,0.45)');
-      circle(ax - 2, ay - 2, 2 + i * .4, 'rgba(170,160,195,0.22)');
+      circle(ax, ay, 7 + i * 1.6, 'rgba(88,76,112,0.26)');
+      circle(ax - 2, ay - 2, 2 + i * .4, 'rgba(170,160,195,0.12)');
     }
   }
   if (sec === 3) {
@@ -499,34 +596,44 @@ function draw() {
     c.fillStyle = g;
     c.fillRect(0, 100, 360, 430);
   }
-  tile(1, 0, 559, W, 81, 90);
+  if (readyImg(art.deck)) {
+    c.save(); c.beginPath(); c.rect(0, 559, W, 81); c.clip();
+    c.drawImage(art.deck, 0, 559, W, 81);
+    c.restore();
+  }
   rect(0, 559, W, 81, S.deck);
   rect(0, 558, 360, 3, S.lane);
   for (const e of enemies) {
     if (!e.meteor && e.y < 96) continue;
     if (e.meteor) {
-      rect(e.x - 2, e.y - 30, 4, 22, 'rgba(255,140,90,0.28)');
-      const g = c.createRadialGradient(e.x, e.y, 3, e.x, e.y, 24);
-      g.addColorStop(0, 'rgba(255,244,201,0.95)');
-      g.addColorStop(.45, 'rgba(255,150,70,0.7)');
+      rect(e.x - 2, e.y - 34, 4, 20, 'rgba(255,140,90,0.25)');
+      const g = c.createRadialGradient(e.x, e.y, 3, e.x, e.y, 26);
+      g.addColorStop(0, 'rgba(255,244,201,0.9)');
+      g.addColorStop(.45, 'rgba(255,150,70,0.6)');
       g.addColorStop(1, 'rgba(255,86,64,0)');
       c.fillStyle = g;
-      c.beginPath(); c.arc(e.x, e.y, 24, 0, Math.PI * 2); c.fill();
-      circle(e.x, e.y, 9, '#b64a2a');
-      circle(e.x - 2, e.y - 3, 4, '#ffe1a6');
-      if (e.flash > 0) circle(e.x, e.y, 13, '#ffffffe0');
+      c.beginPath(); c.arc(e.x, e.y, 26, 0, Math.PI * 2); c.fill();
+      sprite('meteor', e.x - 22, e.y - 22, 44, 44);
+      if (e.flash > 0) circle(e.x, e.y, 14, '#ffffffe0');
       rect(e.x - 12, e.y - 20, 24, 3, '#26334d');
       rect(e.x - 12, e.y - 20, 24 * e.hp / e.max, 3, '#ff9d6a');
       continue;
     }
-    const idx = 4 + (e.kind || 0), base = e.kind === 2 ? 53 : e.kind === 1 ? 49 : 41;
-    const scale = e.boss ? (e.boss === 2 ? 2.8 : 2.1) : e.elite ? 1.25 : 1;
-    const w = base * scale, h = 43 * scale;
+    let name, w, h;
+    if (e.boss) {
+      const big = e.boss === 2;
+      name = big ? 'bossclaw' : 'bossflag';
+      w = big ? 150 : 112; h = big ? 108 : 112;
+    } else {
+      name = e.kind === 2 ? 'beetle' : e.kind === 1 ? 'hedge' : 'octo';
+      w = (e.kind === 2 ? 56 : e.kind === 1 ? 48 : 44) * (e.elite ? 1.22 : 1);
+      h = w;
+    }
     const top = e.y - h / 2;
-    sprite(idx, e.x - w / 2, top, w, h);
+    sprite(name, e.x - w / 2, top, w, h);
     if (e.flash > 0) {
       c.save(); c.globalAlpha = e.flash * 5; c.globalCompositeOperation = 'screen';
-      sprite(idx, e.x - w / 2, top, w, h);
+      sprite(name, e.x - w / 2, top, w, h);
       c.restore();
       circle(e.x, e.y, 9, '#ffffffe0');
     }
@@ -543,17 +650,25 @@ function draw() {
     rect(b.x - 2, b.y - 10, 4, 16, '#b0fff4');
     c.restore();
   }
-  for (const a of cards) sprite(7, a.x - 17, a.y - 22, 34, 44);
+  for (const a of cards) sprite('chest', a.x - 20, a.y - 24, 40, 46);
   for (const ex of explosions) {
-    const f = Math.min(3, Math.floor(ex.t / .1)), sz = 50 + f * 12;
-    sprite(8 + f, ex.x - sz / 2, ex.y - sz / 2, sz, sz);
+    const k = Math.min(1, ex.t / .4), r = 10 + k * 46;
+    c.save();
+    c.globalAlpha = Math.max(0, 1 - k);
+    c.strokeStyle = '#ffd98a';
+    c.lineWidth = 1 + 3 * (1 - k);
+    c.beginPath(); c.arc(ex.x, ex.y, r, 0, Math.PI * 2); c.stroke();
+    c.fillStyle = '#fff4c9';
+    c.beginPath(); c.arc(ex.x, ex.y, Math.max(2, 14 * (1 - k)), 0, Math.PI * 2); c.fill();
+    c.restore();
   }
-  sprite(spread > 1 ? 3 : 2, turret - 32, 536, 64, 74);
+  sprite('pilot', turret - 48, 514, 96, 96);
+  drawPilotFace();
 
   panel(10, 10, 340, 48, '#101b2d');
-  sprite(12, 8, 7, 344, 55);
+  sprite('plaque', 8, 7, 344, 55);
   panel(24, 64, 312, 29, '#17283d');
-  text('深空截击', 22, 39, 16, '#ffffff', 'left');
+  text('喵喵截击', 22, 39, 16, '#ffffff', 'left');
   text(S.name + (tierOf(wave) ? ' · 强化' + tierOf(wave) : ''), 180, 39, 11, '#9fb8cf');
   text(muted ? '静音' : '声音', 325, 39, 12);
   text(hud(), 180, 84, 16);
@@ -581,6 +696,9 @@ function draw() {
     panel(RANK_BTN.x, RANK_BTN.y, RANK_BTN.w, RANK_BTN.h, '#1d3b57');
     text('排行榜', 62, 591, 13, '#9fe7ff');
     text('最高 ' + bestScore, 62, 610, 10, '#8fb4d9');
+    panel(FACE_BTN.x, FACE_BTN.y, FACE_BTN.w, FACE_BTN.h, avatarReady ? '#27523f' : '#1d3b57');
+    text(avatarReady ? '换机长形象' : '机长形象', 62, avatarReady ? 542 : 545, 10, '#9fe7ff');
+    if (avatarReady) text('长按复原', 62, 554, 8, '#8fb4d9');
     panel(118, 565, 228, 58);
     text('触摸即可开始', 232, 594, 14, '#8fe6bd');
     text('无尽波次 · 每5波敌机强化 · 拖动炮台瞄准', 232, 612, 9, '#8fb4d9');
@@ -588,7 +706,7 @@ function draw() {
       const x = 180 + Math.sin(clock * 3.2) * 40;
       panel(36, 461, 288, 37, '#112236');
       text('左右拖动瞄准，接住卡片三选一升级', 180, 485, 11, '#fff8d4');
-      if (sprite(13, x - 24, 501, 48, 58)) { } else text('☝', x, 540, 40);
+      if (sprite('hand', x - 24, 501, 48, 58)) { } else text('☝', x, 540, 40);
       text('↔', 180, 548, 28, '#ffe49c');
     }
   }
@@ -597,7 +715,12 @@ function draw() {
     text(phase === 'won' ? '挑战成功' : '挑战结束', 180, 254, 30);
     text(result, 180, 298, 16);
     text('得分 ' + score, 180, 334, 22, '#ffe299');
-    text((newBest ? '新纪录！' : '最高分 ') + (newBest ? '' : bestScore), 180, 358, 12, newBest ? '#ffd76e' : '#8fb4d9');
+    if (lastRank >= 0 && lastRank < 3) {
+      medallion(124, 356, lastRank);
+      text((newBest ? '新纪录 · ' : '') + '本机第 ' + (lastRank + 1) + ' 名', 142, 361, 12, '#ffd76e', 'left');
+    } else {
+      text((newBest ? '新纪录！' : '最高分 ') + (newBest ? '' : bestScore), 180, 358, 12, newBest ? '#ffd76e' : '#8fb4d9');
+    }
     panel(65, 370, 230, 56, '#23745b');
     text('再来一局 ↻', 180, 405, 20);
     panel(END_RANK_BTN.x, END_RANK_BTN.y, END_RANK_BTN.w, END_RANK_BTN.h, '#1d3b57');
@@ -610,7 +733,7 @@ function draw() {
     const titles = ['火力 +1', '射速 +18%', '散射 + 修复'];
     for (let i = 0; i < 3; i++) {
       panel(12 + i * 112, 270, 106, 150, ['#6a4867', '#355f76', '#426d5c'][i]);
-      sprite(7, 26 + i * 112, 277, 78, 106);
+      sprite('chest', 28 + i * 112, 280, 74, 92);
       text(['✦', '»', '↟'][i], 65 + i * 112, 322, 32);
       rect(18 + i * 112, 352, 94, 21, 'rgba(8,14,24,0.7)');
       text(titles[i], 65 + i * 112, 367, 12);
@@ -662,6 +785,7 @@ function frame(ms) {
 }
 
 init();
+bootFace();
 const root = typeof GameGlobal !== 'undefined' ? GameGlobal : globalThis;
 root.__omGame = {
   state: snapshot, start, restart, openRank, closeRank,
@@ -679,5 +803,7 @@ if (wx.__dev) {
   };
   root.__omGame.devCard = () => { cards.push({ x: turret, y: 514 }); };
   root.__omGame.devEvent = n => { if (phase === 'playing') triggerEvent(n); };
+  root.__omGame.devAvatar = url => setFace(url, false);
+  root.__omGame.resetAvatar = resetFace;
 }
 requestAnimationFrame(frame);

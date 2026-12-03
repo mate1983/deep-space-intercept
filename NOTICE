@@ -1,4 +1,4 @@
-Deep Space Intercept (深空截击)
+Meow Intercept (喵喵截击)
 Copyright 2026 mate1983
 
 This project is a modified WeChat mini-game port of the open-source
@@ -7,18 +7,22 @@ template "lane-turret" from nexu-io/opengame
 Apache License, Version 2.0 (see LICENSE).
 
 Original game design and code: nexu-io/opengame contributors.
-Artwork: generated with the template's built-in image generation
-pipeline; per the upstream asset manifest the artwork is original and
-was prompted to avoid existing game characters and logos.
 
 Modifications for this project:
 - Ported from browser canvas to the WeChat mini-game runtime (wx APIs).
-- Renamed to Deep Space Intercept / 深空截击.
-- 20-wave campaign across 4 sectors, elites and two bosses.
-- Difficulty rebalance, new HUD, sector theming and boss health bar.
+- Renamed and re-skinned as Meow Intercept / 喵喵截击 (cute mascot art
+  direction).
+- Endless waves across 4 sectors, difficulty tiers every 5 waves from
+  wave 10, elites and two bosses every 10 waves.
+- All artwork under assets/ was newly generated with an AI image model
+  specifically for this project (prompted to avoid existing game
+  characters and logos); none of it comes from the upstream template's
+  asset pack.
+- Custom pilot portrait: the player can pick a local photo, which is
+  cropped and stored only in local storage on the device. It is never
+  uploaded or transmitted.
+- Gold/silver/bronze medals for the top 3 places on the local and
+  friend leaderboards.
 - Local top-5 leaderboard and WeChat friend leaderboard via the open
   data context.
 - Web preview shim under preview/ for local testing.
-
-Asset files under assets/ were converted from the upstream template's
-WebP sprites to PNG for WeChat mini-game compatibility.

@@ -33,6 +33,27 @@ function avatarImg(url) {
   } catch (e) { }
   return null;
 }
+const MEDALS = [
+  { edge: '#9a6a10', body: '#ffd76e', ribbon: '#d94b52' },
+  { edge: '#5f7080', body: '#dbe6ef', ribbon: '#4a83d6' },
+  { edge: '#8a4a24', body: '#e8a272', ribbon: '#59a05f' },
+];
+function medal(x, y, place) {
+  const m = MEDALS[place] || MEDALS[0];
+  ctx.save();
+  ctx.fillStyle = m.ribbon;
+  ctx.beginPath();
+  ctx.moveTo(x - 6, y - 17); ctx.lineTo(x + 6, y - 17); ctx.lineTo(x + 3, y - 8); ctx.lineTo(x - 3, y - 8);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = m.edge;
+  ctx.beginPath(); ctx.arc(x, y, 9, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = m.body;
+  ctx.beginPath(); ctx.arc(x, y, 7.2, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = m.edge;
+  ctx.font = '700 10px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(String(place + 1), x, y + .5);
+  ctx.restore();
+}
 
 function draw() {
   ctx.setTransform(S, 0, 0, S, 0, 0);
@@ -80,10 +101,14 @@ function draw() {
       rr(38, y, 284, 38, 8);
       ctx.fill();
 
-      ctx.textAlign = 'left';
-      ctx.fillStyle = i < 3 ? '#ffd76e' : '#9fb8cf';
-      ctx.font = '700 15px sans-serif';
-      ctx.fillText(String(i + 1), 52, y + 24);
+      if (i < 3) {
+        medal(50, y + 19, i);
+      } else {
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#9fb8cf';
+        ctx.font = '700 15px sans-serif';
+        ctx.fillText(String(i + 1), 52, y + 24);
+      }
 
       const cx = 86, cy = y + 19, r = 13;
       const img = avatarImg(row.avatarUrl);
